@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `write_section()` in `diary_md.cli.update` writes a block of lines into a
+  section in one go.  By default a section that already has content is left
+  alone, quietly if the content is the same and with a warning if it differs,
+  so a rerun is a no-op; `mode="append"` adds to it, `mode="replace"`
+  overwrites it
+
 ## [0.3.0] - 2026-11-06
 
 ### Added

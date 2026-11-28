@@ -4,6 +4,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import click
 
@@ -74,84 +75,114 @@ def format_expense_line(amount: float, currency: str, expense_type: str, descrip
     return f"* {currency} {amount:.2f} - {expense_type} - {description}"
 
 
+SectionMode = Literal["safe", "append", "replace"]
+WriteResult = Literal["changed", "unchanged", "conflict"]
+
+
 def update_diary(diary_file: Path, target_date: datetime, section: str, line: str, dry_run: bool = False) -> None:
-    """Update the diary with a new entry."""
+    """Update the diary with a new entry, added at the end of the section."""
+    write_section(diary_file, target_date, section, [line], mode="append", dry_run=dry_run)
+
+
+def write_section(
+    diary_file: Path,
+    target_date: datetime,
+    section: str,
+    new_lines: list[str],
+    mode: SectionMode = "safe",
+    dry_run: bool = False,
+) -> WriteResult:
+    """Write a block of lines into a section of a date entry.
+
+    A missing date entry or section is created, and an empty section is filled,
+    whatever the mode.  When the section already has content:
+
+    * ``safe``: nothing is changed.  If the content differs from ``new_lines``
+      a warning is printed; identical content is quietly left alone, so a rerun
+      is a no-op.
+    * ``append``: ``new_lines`` are added at the end of the section.
+    * ``replace``: everything in the section is thrown out and replaced.
+
+    Returns "changed" if the file was (or, with ``dry_run``, would be)
+    modified, "unchanged" if it already held the lines, and "conflict" when
+    ``safe`` left differing content alone.  Blank lines are ignored when comparing.
+    Raises ValueError if ``new_lines`` holds nothing but blank lines.
+    """
+    if not any(line.strip() for line in new_lines):
+        raise ValueError("write_section() got no lines to write")
     if not diary_file.exists():
         click.echo(f"Error: Diary file not found: {diary_file}", err=True)
         sys.exit(1)
 
-    with open(diary_file) as f:
-        content = f.read()
-
+    content = diary_file.read_text()
     language = detect_diary_language(content)
     lines = content.split("\n")
     date_line, date_exists = find_or_create_date_section(content, target_date)
+    date_str = target_date.strftime("%Y-%m-%d")
 
+    section_line = find_section_in_date(lines, date_line, section) if date_exists else None
     if not date_exists:
-        # Create new date section with the entry
-        date_header = format_date_header(target_date, language)
-        section_header = format_section_header(section, language)
-        new_block = [
-            "",
-            date_header,
-            "",
-            section_header,
-            "",
-            line,
-        ]
-        lines = lines[:date_line] + new_block + lines[date_line:]
-        action = f"Created new date section for {target_date.strftime('%Y-%m-%d')}"
+        new_block = ["", format_date_header(target_date, language), "", format_section_header(section, language), ""]
+        lines[date_line:date_line] = new_block + new_lines
+        insert_at = date_line + len(new_block)
+        action = f"Created new date section for {date_str}"
+    elif section_line is None:
+        section_end = find_section_end(lines, date_line)
+        lines[section_end:section_end] = ["", format_section_header(section, language), "", *new_lines, ""]
+        insert_at = section_end + 3
+        action = f"Created new '{section}' section"
     else:
-        # Date exists, find or create section
-        section_line = find_section_in_date(lines, date_line, section)
-
-        if section_line is None:
-            # Create section at end of date entry
-            section_end = find_section_end(lines, date_line)
-            section_header = format_section_header(section, language)
-            new_block = [
-                "",
-                section_header,
-                "",
-                line,
-                "",
-            ]
-            lines = lines[:section_end] + new_block + lines[section_end:]
-            action = f"Created new '{section}' section"
+        section_end = find_section_end(lines, section_line)
+        old_lines = _content_lines(lines[section_line + 1 : section_end])
+        if old_lines and mode != "append" and old_lines == _content_lines(new_lines):
+            click.echo(f"'{section}' section for {date_str} is already up to date")
+            return "unchanged"
+        if old_lines and mode == "safe":
+            click.echo(
+                f"Warning: '{section}' section for {date_str} in {diary_file} already has different content;"
+                " left unchanged (write it in mode 'replace' or 'append' to change it)",
+                err=True,
+            )
+            return "conflict"
+        if mode == "replace" or not old_lines:
+            lines[section_line + 1 : section_end] = ["", *new_lines, ""]
+            insert_at = section_line + 2
+            action = f"Replaced content of '{section}' section" if old_lines else f"Filled empty '{section}' section"
         else:
-            # Section exists, add line at end of section
-            section_end = find_section_end(lines, section_line)
-            # Insert before section_end, skip empty lines at end
             insert_at = section_end
-            while insert_at > section_line and lines[insert_at - 1].strip() == "":
+            while lines[insert_at - 1].strip() == "":
                 insert_at -= 1
-            lines.insert(insert_at, line)
+            lines[insert_at:insert_at] = new_lines
             action = f"Added to existing '{section}' section"
-
-    new_content = "\n".join(lines)
 
     if dry_run:
         click.echo("=== DRY RUN ===")
         click.echo(f"Would update: {diary_file}")
         click.echo(f"Action: {action}")
-        click.echo(f"Line: {line}")
-        click.echo()
-        # Show context around the added line
-        for i, current_line in enumerate(lines):
-            if current_line == line:
-                start = max(0, i - 2)
-                end = min(len(lines), i + 3)
-                click.echo("Context:")
-                for j in range(start, end):
-                    marker = ">>>" if lines[j] == line else "   "
-                    click.echo(f"{marker} {j}: {lines[j]}")
-                break
+        for line in new_lines:
+            click.echo(f"Line: {line}")
+        _echo_context(lines, insert_at, len(new_lines))
     else:
-        with open(diary_file, "w") as f:
-            f.write(new_content)
+        diary_file.write_text("\n".join(lines))
         click.echo(f"Updated {diary_file}")
         click.echo(action)
-        click.echo(f"Added: {line}")
+        for line in new_lines:
+            click.echo(f"Added: {line}")
+    return "changed"
+
+
+def _content_lines(lines: list[str]) -> list[str]:
+    """The lines that count when comparing section content: blank ones dropped."""
+    return [line.rstrip() for line in lines if line.strip()]
+
+
+def _echo_context(lines: list[str], start: int, count: int) -> None:
+    """Show the lines written at ``start``, with two lines around them, marked ">>>"."""
+    click.echo()
+    click.echo("Context:")
+    for j in range(max(0, start - 2), min(len(lines), start + count + 2)):
+        marker = ">>>" if start <= j < start + count else "   "
+        click.echo(f"{marker} {j}: {lines[j]}")
 
 
 def ensure_section_exists(diary_file: Path, target_date: datetime, section: str, dry_run: bool = False) -> bool:

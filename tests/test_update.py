@@ -8,6 +8,7 @@ from diary_md.cli.update import (
     format_section_header,
     get_diary_file,
     update_diary,
+    write_section,
 )
 from diary_md.parser import find_or_create_date_section, find_section_in_date
 
@@ -249,3 +250,136 @@ class TestGetDiaryFile:
         (tmp_path / "diary-2019.md").write_text("")
         result = get_diary_file(datetime(2019, 6, 1), tmp_path)
         assert result == tmp_path / "diary-2019.md"
+
+
+class TestWriteSection:
+    """write_section: put a whole block of lines into a section, in one of three modes."""
+
+    OLD = ["* Pauser (mat, soving, underholding, etc)   -      10.4h"]
+    NEW = [
+        "* Pauser (mat, soving, underholding, etc)   -      11.0h",
+        "* Jobb                                      -       2.0h",
+    ]
+
+    def tirsdag_body(self, diary_file):
+        """The lines of the Tidsbruk section under Tirsdag 2026-02-03, blank lines dropped."""
+        lines = diary_file.read_text().split("\n")
+        start = lines.index("## Tirsdag 2026-02-03")
+        header = lines.index("### Tidsbruk", start)
+        end = lines.index("## Onsdag 2026-02-04")
+        return [line for line in lines[header + 1 : end] if line.strip()]
+
+    def setup_diary(self, tmp_path):
+        diary_file = tmp_path / "diary-oslo-2026.md"
+        diary_file.write_text(NORWEGIAN_DIARY)
+        return diary_file
+
+    def test_default_same_content_is_a_no_op(self, tmp_path, capsys):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.OLD) == "unchanged"
+        assert diary_file.read_text() == NORWEGIAN_DIARY
+        assert "Warning" not in capsys.readouterr().err
+
+    def test_default_different_content_warns_and_leaves_file(self, tmp_path, capsys):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW) == "conflict"
+        assert diary_file.read_text() == NORWEGIAN_DIARY
+        err = capsys.readouterr().err
+        assert "Warning" in err
+        # A library, not a CLI: it names the modes, not some caller's flags
+        assert "--replace" not in err
+        assert "replace" in err
+
+    def test_default_fills_empty_section(self, tmp_path):
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text("## Tirsdag 2026-02-03\n\n### Tidsbruk\n\n## Onsdag 2026-02-04\n")
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW) == "changed"
+        assert self.tirsdag_body(diary_file) == self.NEW
+
+    def test_default_creates_missing_section_and_date(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 5), "Tidsbruk", self.NEW) == "changed"
+        content = diary_file.read_text()
+        assert "## Torsdag 2026-02-05\n\n### Tidsbruk\n\n" + "\n".join(self.NEW) in content
+        # And a second run is a no-op
+        assert write_section(diary_file, datetime(2026, 2, 5), "Tidsbruk", self.NEW) == "unchanged"
+        assert diary_file.read_text() == content
+
+    def test_append_keeps_old_lines(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW, mode="append") == "changed"
+        assert self.tirsdag_body(diary_file) == self.OLD + self.NEW
+
+    def test_replace_throws_out_old_content(self, tmp_path):
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text(
+            "## Tirsdag 2026-02-03\n\n### Tidsbruk\n\nSome note\n\n* Old   -   1.0h\n\n## Onsdag 2026-02-04\n"
+        )
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW, mode="replace") == "changed"
+        assert self.tirsdag_body(diary_file) == self.NEW
+        assert "### Tidsbruk\n\n" + "\n".join(self.NEW) + "\n\n## Onsdag" in diary_file.read_text()
+
+    def test_replace_same_content_does_not_touch_file(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.OLD, mode="replace") == "unchanged"
+        assert diary_file.read_text() == NORWEGIAN_DIARY
+
+    def test_dry_run_changes_nothing(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW, mode="replace", dry_run=True)
+        assert diary_file.read_text() == NORWEGIAN_DIARY
+
+    def test_dry_run_shows_context(self, tmp_path, capsys):
+        diary_file = self.setup_diary(tmp_path)
+        write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW, mode="replace", dry_run=True)
+        out = capsys.readouterr().out
+        assert "Context:" in out
+        assert ">>> " in out
+        assert "### Tidsbruk" in out
+
+    def test_block_with_blank_line_is_unchanged_on_rerun(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        block = ["* one", "", "* two"]
+        assert write_section(diary_file, datetime(2026, 2, 5), "Tidsbruk", block) == "changed"
+        content = diary_file.read_text()
+        assert write_section(diary_file, datetime(2026, 2, 5), "Tidsbruk", block) == "unchanged"
+        assert write_section(diary_file, datetime(2026, 2, 5), "Tidsbruk", block, mode="replace") == "unchanged"
+        assert diary_file.read_text() == content
+
+    def test_empty_block_is_refused(self, tmp_path):
+        import pytest
+
+        diary_file = self.setup_diary(tmp_path)
+        with pytest.raises(ValueError, match="no lines"):
+            write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", [])
+        assert diary_file.read_text() == NORWEGIAN_DIARY
+
+    def test_dry_run_context_is_at_the_insert_point(self, tmp_path, capsys):
+        diary_file = self.setup_diary(tmp_path)
+        # The same line already sits under Tirsdag; the new one goes under Onsdag
+        write_section(diary_file, datetime(2026, 2, 4), "Tidsbruk", self.OLD, mode="append", dry_run=True)
+        out = capsys.readouterr().out
+        marked = [line for line in out.split("\n") if line.startswith(">>> ")]
+        lines = NORWEGIAN_DIARY.split("\n")
+        onsdag = lines.index("## Onsdag 2026-02-04")
+        assert len(marked) == 1
+        assert int(marked[0].split()[1].rstrip(":")) > onsdag
+
+    def test_rerun_after_creating_section_in_existing_date(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 6), "Tidsbruk", self.NEW) == "changed"
+        content = diary_file.read_text()
+        assert write_section(diary_file, datetime(2026, 2, 6), "Tidsbruk", self.NEW) == "unchanged"
+        assert diary_file.read_text() == content
+
+    def test_section_found_through_alias(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert (
+            write_section(diary_file, datetime(2026, 2, 6), "expenses", ["* NOK 100 - mat - Rema 1000"]) == "unchanged"
+        )
+
+    def test_dry_run_reports_conflict_and_unchanged(self, tmp_path):
+        diary_file = self.setup_diary(tmp_path)
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.NEW, dry_run=True) == "conflict"
+        assert write_section(diary_file, datetime(2026, 2, 3), "Tidsbruk", self.OLD, dry_run=True) == "unchanged"
+        assert diary_file.read_text() == NORWEGIAN_DIARY
