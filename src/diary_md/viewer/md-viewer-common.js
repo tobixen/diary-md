@@ -228,7 +228,7 @@ class MarkdownViewerBase {
 
     /**
      * Simple markdown to HTML converter (basic support)
-     * Handles: headers, lists, bold, italic, links
+     * Handles: headers, lists, bold, italic, links, fenced code blocks
      *
      * @param {string} markdown - Markdown text
      * @returns {string} HTML
@@ -236,15 +236,44 @@ class MarkdownViewerBase {
     markdownToHtml(markdown) {
         let html = '';
         // The source is text: any HTML in it is shown, never interpreted
-        const lines = this.escapeHtml(markdown).split('\n');
+        // \u0000 and \u0001 mark held-back URLs and code blocks below, so
+        // the source must not contain them
+        const lines = this.escapeHtml(markdown).replace(/[\u0000\u0001]/g, '').split('\n');
         let inList = false;
         let currentParagraph = '';
+        // Fenced code is held back, like the link URLs below, so that no
+        // formatting reaches it.  `fence` matches the closing fence.
+        const codeBlocks = [];
+        let fence = null;
+        let codeLines = [];
+        const endCode = () => {
+            codeBlocks.push(codeLines.join('\n'));
+            html += `<pre><code>\u0001${codeBlocks.length - 1}\u0001</code></pre>\n`;
+            fence = null;
+        };
 
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
+            const opening = fence ? null : /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
 
+            if (fence) {
+                if (fence.test(line)) endCode();
+                else codeLines.push(line);
+            } else if (opening) {
+                if (currentParagraph) {
+                    html += `<p>${currentParagraph}</p>\n`;
+                    currentParagraph = '';
+                }
+                if (inList) {
+                    html += '</ul>\n';
+                    inList = false;
+                }
+                const marker = opening[1] || opening[2];
+                fence = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`);
+                codeLines = [];
+            }
             // Headers
-            if (line.startsWith('### ')) {
+            else if (line.startsWith('### ')) {
                 if (currentParagraph) {
                     html += `<p>${currentParagraph}</p>\n`;
                     currentParagraph = '';
@@ -309,6 +338,9 @@ class MarkdownViewerBase {
             }
         }
 
+        // An unclosed fence runs to the end
+        if (fence) endCode();
+
         // Close any remaining paragraph or list
         if (currentParagraph) {
             html += `<p>${currentParagraph}</p>\n`;
@@ -331,7 +363,9 @@ class MarkdownViewerBase {
         html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
         html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
 
-        return html.replace(/\u0000(\d+)\u0000/g, (match, i) => urls[i]);
+        return html
+            .replace(/\u0000(\d+)\u0000/g, (match, i) => urls[i])
+            .replace(/\u0001(\d+)\u0001/g, (match, i) => codeBlocks[i]);
     }
 }
 

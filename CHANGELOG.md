@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   texts merged
 - Parse errors name the line of the offending heading again
   (`__file_position__` is that line number)
+- The web viewer shows fenced code blocks (```` ``` ```` or `~~~`) as they
+  are written, instead of rendering `#` lines in them as headings
 
 ## [0.3.0] - 2026-11-06
 

@@ -13,8 +13,3 @@
 * Export to PDF functionality
 * Dark mode toggle
 * Save filter preferences to localStorage
-
-## Known bugs
-
-* The web viewer has no fenced-code support: `#` lines inside a code block
-  render as headings.  (HTML in the diary is shown as text since 2026-11-06.)
