@@ -288,3 +288,13 @@ class TestContentEdges:
     def test_crlf_line_endings(self):
         sections = md_adapter.parse_markdown_string("# A\r\n\r\none\r\n# B\r\n\r\ntwo\r\n")
         assert [s.content for s in sections] == ["one", "two"]
+
+
+class TestHeadingLine:
+    """Each section knows the 1-based line of its heading."""
+
+    def test_heading_lines(self):
+        content = "# Trip\n\nIntro.\n\n## Monday 2026-01-19\n\n### Notes\n\nText.\n"
+        trip = md_adapter.parse_markdown_string(content)[0]
+        day = trip.subsections[0]
+        assert (trip.line, day.line, day.subsections[0].line) == (1, 5, 7)

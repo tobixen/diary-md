@@ -13,7 +13,7 @@ import click
 from diary_md.exceptions import DiaryParseError
 from diary_md.exchange import get_exchange_rate
 from diary_md.models import SECTION_TO_CANONICAL, find_section
-from diary_md.parser import markdown_to_dict, parse_diary_to_list
+from diary_md.parser import markdown_to_dict, merge_md_dict, parse_diary_to_list
 from diary_md.redact import PublicPolicy, RedactionReport, public_text, redact_diary
 
 DATE_FORMAT = "%Y-%m-%d"
@@ -143,7 +143,7 @@ def digest(ctx, diary, start, end):
         ctx.obj["diary_texts"].append((name, text))
         stream = io.StringIO(text)
         stream.name = name
-        ctx.obj["md_dict"].update(markdown_to_dict(stream))
+        merge_md_dict(ctx.obj["md_dict"], markdown_to_dict(stream))
         # Track diary paths for config lookup
         if hasattr(d, "name") and d.name != "<stdin>":
             ctx.obj["diary_paths"].append(d.name)
@@ -246,7 +246,7 @@ def public_diary(ctx, policy_file: Path, places: Path | None) -> tuple[dict, Red
     for name, text in ctx.obj["diary_texts"]:
         stream = io.StringIO(public_text(text))
         stream.name = name
-        md_dict.update(markdown_to_dict(stream))
+        merge_md_dict(md_dict, markdown_to_dict(stream))
     known = set()
     if places:
         with open(places, encoding="utf-8") as f:

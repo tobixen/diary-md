@@ -390,3 +390,12 @@ class TestVerbatimContent:
         text = f"## Monday 2026-06-01\n\nthe quay was dry.\n\n{line}\n"
         _, report = redact_diary(parse(text), policy)
         assert "Quay" not in report.unknown_tokens
+
+
+def test_walk_strings_leaves_locations_alone():
+    from diary_md.redact import _walk_strings
+
+    tree = {"Notes": {"__content__": "Ola", "__also_at__": [{"file": "Ola.md", "line": 3}]}}
+    out = _walk_strings(tree, lambda t: t.replace("Ola", "X"))
+    assert out["Notes"]["__content__"] == "X"
+    assert out["Notes"]["__also_at__"] == [{"file": "Ola.md", "line": 3}]

@@ -3,12 +3,17 @@
 from datetime import datetime
 from io import StringIO
 
+import pytest
+
+from diary_md.exceptions import DiaryParseError
 from diary_md.parser import (
     find_or_create_date_section,
     find_section_end,
     find_section_in_date,
     markdown_to_dict,
+    merge_md_dict,
     parse_diary_expenses,
+    parse_diary_to_list,
 )
 
 
@@ -269,3 +274,65 @@ class TestContentIsComplete:
         result = CliRunner().invoke(digest, ["--diary", str(diary), "expenses"])
         assert result.exit_code == 0, result.output
         assert "Total expenses: EUR 15.00" in result.output
+
+
+class TestDuplicateHeadings:
+    """A repeated heading never silently drops what came before it."""
+
+    def test_file_position_is_heading_line(self):
+        content = "# Trip\n\n## Monday 2026-01-19\n\nText.\n"
+        result = markdown_to_dict(StringIO(content))
+        assert result["Trip"]["__file_position__"] == 1
+        assert result["Trip"]["Monday 2026-01-19"]["__file_position__"] == 3
+
+    def test_repeated_subsection_in_one_day_is_merged(self):
+        content = "# Trip\n\n## Monday 2026-01-19\n\n### Notes\n\nfirst\n\n### Notes\n\nsecond\n"
+        notes = markdown_to_dict(StringIO(content))["Trip"]["Monday 2026-01-19"]["Notes"]
+        assert "first" in notes["__content__"]
+        assert "second" in notes["__content__"]
+        assert notes["__paragraphs__"] == ["first", "second"]
+
+    def test_same_date_twice_in_one_file_rejected(self):
+        content = "# Trip\n\n## Monday 2026-01-19\n\na\n\n## Monday 2026-01-19\n\nb\n"
+        md_dict = markdown_to_dict(StringIO(content))
+        with pytest.raises(DiaryParseError, match="Duplicate date") as e:
+            parse_diary_to_list(md_dict)
+        assert "Line: 3" in str(e.value)
+        assert "line 7" in str(e.value)
+
+    def test_same_trip_in_two_files_is_merged(self):
+        md_dict = {}
+        for name, text in [
+            ("a.md", "# Trip\n\n## Monday 2026-01-19\n\na\n"),
+            ("b.md", "# Trip\n\n## Tuesday 2026-01-20\n\nb\n"),
+        ]:
+            stream = StringIO(text)
+            stream.name = name
+            merge_md_dict(md_dict, markdown_to_dict(stream))
+        dates = [e["date"] for e in parse_diary_to_list(md_dict)]
+        assert dates == ["2026-01-19", "2026-01-20"]
+
+    @pytest.mark.parametrize("trip", ["# Trip\n\n##", "#"])
+    def test_same_date_in_two_files_rejected(self, trip):
+        md_dict = {}
+        for name, body in [("a.md", "a"), ("b.md", "b")]:
+            stream = StringIO(f"{trip} Monday 2026-01-19\n\n{body}\n")
+            stream.name = name
+            merge_md_dict(md_dict, markdown_to_dict(stream))
+        with pytest.raises(DiaryParseError, match="Duplicate date") as e:
+            parse_diary_to_list(md_dict)
+        assert "a.md" in str(e.value)
+        assert "b.md" in str(e.value)
+
+    def test_same_date_different_itinerary_rejected(self):
+        # Line 3 and line 12: the error names the later one, and the earlier as previous
+        content = "# Trip\n\n## Monday 2026-01-19 A - B\n\na\n\n\n\n\n\n\n## Monday 2026-01-19\n\nb\n"
+        with pytest.raises(DiaryParseError, match="Duplicate date") as e:
+            parse_diary_to_list(markdown_to_dict(StringIO(content)))
+        assert e.value.file_position == 12
+        assert "line 3" in str(e.value)
+
+    def test_same_date_in_two_trips_rejected(self):
+        content = "# One\n\n## Monday 2026-01-19\n\na\n\n# Two\n\n## Monday 2026-01-19 B\n\nb\n"
+        with pytest.raises(DiaryParseError, match="Duplicate date"):
+            parse_diary_to_list(markdown_to_dict(StringIO(content)))

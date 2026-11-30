@@ -13,6 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alone, quietly if the content is the same and with a warning if it differs,
   so a rerun is a no-op; `mode="append"` adds to it, `mode="replace"`
   overwrites it
+- `merge_md_dict()` in `diary_md.parser` merges `markdown_to_dict()` trees
+
+### Fixed
+- A heading repeated under the same parent no longer silently drops the
+  first one: a day with two `### Expenses` lost the first list, and a trip
+  heading found in two `--diary` files lost the first file's days.  Repeated
+  sections are now merged
+- A date with two entries is rejected, naming both places, wherever
+  they are: the same trip, two trips or two `--diary` files.  The diary keeps
+  one record per day.  `export-web-json` still shows such a day, with both
+  texts merged
+- Parse errors name the line of the offending heading again
+  (`__file_position__` is that line number)
 
 ## [0.3.0] - 2026-11-06
 

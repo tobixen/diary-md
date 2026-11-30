@@ -8,7 +8,7 @@ class DiaryParseError(Exception):
         self,
         message: str,
         file_name: str | None = None,
-        file_position: int | None = None,
+        file_position: int | None = None,  # 1-based line of the heading
         section: str | None = None,
         date: str | None = None,
         content: str | None = None,
@@ -17,7 +17,7 @@ class DiaryParseError(Exception):
         if file_name:
             details.append(f"  File: {file_name}")
         if file_position is not None:
-            details.append(f"  Position: {file_position}")
+            details.append(f"  Line: {file_position}")
         if section:
             details.append(f"  Section: {section}")
         if date:

@@ -26,6 +26,7 @@ class MarkdownSection:
     Attributes:
         heading: The heading text (without # markers)
         level: Heading level (1 for H1, 2 for H2, etc.)
+        line: 1-based line number of the heading
         content: Source text between the heading and the next heading, stripped
         paragraphs: Top-level paragraphs, in order
         list_items: Items of top-level lists, bullet or ordered (each a dict with
@@ -36,6 +37,7 @@ class MarkdownSection:
 
     heading: str
     level: int
+    line: int = 0
     content: str = ""
     paragraphs: list[str] = field(default_factory=list)
     list_items: list[dict[str, Any]] = field(default_factory=list)
@@ -86,7 +88,7 @@ def parse_markdown_string(content: str) -> list[MarkdownSection]:
                 heading_text = tokens[i + 1].content
                 i += 1
 
-            new_section = MarkdownSection(heading=heading_text, level=level)
+            new_section = MarkdownSection(heading=heading_text, level=level, line=token.map[0] + 1)
 
             # Find appropriate parent based on heading level
             while section_stack and section_stack[-1].level >= level:

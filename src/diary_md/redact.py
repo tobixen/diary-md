@@ -246,10 +246,10 @@ def redact_names(text: str, people: list[Person]) -> str:
 
 
 def _walk_strings(node, fn):
-    """Apply ``fn`` to every string in a parsed tree, keys included, except file names."""
+    """Apply ``fn`` to every string in a parsed tree, keys included, except file locations."""
     if isinstance(node, dict):
         return {
-            (k if k.startswith("__") else fn(k)): (v if k == "__file_name__" else _walk_strings(v, fn))
+            (k if k.startswith("__") else fn(k)): (v if k in ("__file_name__", "__also_at__") else _walk_strings(v, fn))
             for k, v in node.items()
         }
     if isinstance(node, list):

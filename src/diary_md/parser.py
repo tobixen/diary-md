@@ -31,6 +31,12 @@ def markdown_to_dict(file: TextIO, level: int = 1) -> dict:
         __paragraphs__: List of paragraph strings (new in v2)
         __list_items__: List of list item dicts (new in v2)
         __file_name__: Name of the source file
+        __file_position__: 1-based line of the section's heading
+        __also_at__: Where a repeated heading was seen again, as
+            ``{"file": ..., "line": ...}`` dicts (see merge_md_dict)
+
+    A heading repeated under the same parent is merged into the first, so
+    nothing is lost; parse_diary_to_list rejects a repeated date.
 
     Args:
         file: Open file handle to read from
@@ -62,19 +68,52 @@ def markdown_to_dict(file: TextIO, level: int = 1) -> dict:
             result["__list_items__"] = section.list_items
 
         result["__file_name__"] = file_name
+        result["__file_position__"] = section.line
 
         # Process subsections recursively
         for subsection in section.subsections:
-            result[subsection.heading] = section_to_dict(subsection)
+            merge_md_dict(result, {subsection.heading: section_to_dict(subsection)})
 
         return result
 
     # Build the top-level result dict
     ret_dict: dict = {}
     for section in sections:
-        ret_dict[section.heading] = section_to_dict(section)
+        merge_md_dict(ret_dict, {section.heading: section_to_dict(section)})
 
     return ret_dict
+
+
+def merge_md_dict(target: dict, source: dict) -> dict:
+    """Merge the markdown_to_dict tree ``source`` into ``target``, in place.
+
+    Used for several diary files, and for a heading repeated in one file.  A
+    section present in both is merged: content joined, subsections merged
+    recursively, and the second location recorded in ``__also_at__``.
+
+    Returns:
+        ``target``
+    """
+    for key, value in source.items():
+        if key not in target:
+            target[key] = value
+            continue
+        existing = target[key]
+        if not (isinstance(existing, dict) and isinstance(value, dict)):
+            continue  # meta keys of the parent: the first wins
+        also_at = existing.setdefault("__also_at__", [])
+        also_at.append({"file": value.get("__file_name__"), "line": value.get("__file_position__")})
+        also_at.extend(value.get("__also_at__", []))
+        for sub_key, sub_value in value.items():
+            if sub_key == "__content__" and existing.get("__content__"):
+                existing["__content__"] += "\n\n" + sub_value
+            elif sub_key in ("__paragraphs__", "__list_items__"):
+                existing.setdefault(sub_key, []).extend(sub_value)
+            elif sub_key == "__also_at__" or (sub_key.startswith("__") and sub_key in existing):
+                continue
+            else:
+                merge_md_dict(existing, {sub_key: sub_value})
+    return target
 
 
 def find_or_create_date_section(content: str, target_date: datetime) -> tuple[int, bool]:
@@ -220,6 +259,8 @@ def parse_diary_to_list(md_dict: dict, start: datetime | None = None, end: datet
             entries = _parse_subdict_to_list(md_dict[header], defaults, start, end)
             ret_list.extend(entries)
 
+    # One record per day, across trips and files
+    _validate_unique_dates(sorted(ret_list, key=_entry_order))
     return ret_list
 
 
@@ -261,6 +302,17 @@ def _parse_subdict_to_list(
                 date=date_str,
             )
 
+        if input_dict[day].get("__also_at__"):
+            raise DiaryParseError(
+                "Duplicate date entry",
+                file_name=input_dict[day].get("__file_name__"),
+                file_position=input_dict[day].get("__file_position__"),
+                section=day,
+                date=date_str,
+                content="Also at: "
+                + ", ".join(f"{a['file']} line {a['line']}" for a in input_dict[day]["__also_at__"]),
+            )
+
         dt = datetime.strptime(date_str, DATE_FORMAT)
 
         # Check weekday matches date (compare by index to support multiple languages)
@@ -299,54 +351,27 @@ def _parse_subdict_to_list(
         entry.update(input_dict[day])
         ret_list.append(entry)
 
-    # Sort by date, then file position
-    ret_list.sort(key=lambda x: f"{x['date']}{x.get('__file_name__', '')}{x.get('__file_position__', 0)}")
-
-    # Validate chronological order
-    _validate_chronological_order(ret_list)
-
+    ret_list.sort(key=_entry_order)
     return ret_list
 
 
-def _validate_chronological_order(entries: list[dict]) -> None:
-    """Validate that entries are in chronological order."""
-    last_fn = ""
-    last_fp = 0
-    last_dt = "1970-01-01"
-    last_section = ""
+def _entry_order(entry: dict) -> tuple:
+    """Sort key: date, then where in which file the entry is."""
+    return (entry["date"], entry.get("__file_name__", ""), entry.get("__file_position__", 0))
 
-    for entry in entries:
-        fn = entry.get("__file_name__", "")
-        fp = entry.get("__file_position__", 0)
-        dt = entry["date"]
-        section = f"{entry['dow']} {entry['date']} {entry.get('itenary', '')}"
 
-        # Check chronological order
-        if dt < last_dt:
-            raise DiaryParseError(
-                "Entries not in chronological order",
-                file_name=fn,
-                file_position=fp,
-                section=section,
-                date=dt,
-                content=f"Previous: {last_section} ({last_dt})",
-            )
-
-        # Check for duplicate entries (same date, same file, same position)
-        if dt == last_dt and fn == last_fn and fp == last_fp:
+def _validate_unique_dates(entries: list[dict]) -> None:
+    """Reject a date that has two entries; ``entries`` is sorted by _entry_order."""
+    for previous, entry in zip(entries, entries[1:], strict=False):
+        if entry["date"] == previous["date"]:
             raise DiaryParseError(
                 "Duplicate date entry",
-                file_name=fn,
-                file_position=fp,
-                section=section,
-                date=dt,
-                content=f"Previous: {last_section} ({last_dt})",
+                file_name=entry.get("__file_name__"),
+                file_position=entry.get("__file_position__"),
+                section=f"{entry['dow']} {entry['date']}{entry.get('itenary', '')}",
+                date=entry["date"],
+                content=f"Previous: {previous.get('__file_name__')} line {previous.get('__file_position__')}",
             )
-
-        last_fn = fn
-        last_fp = fp
-        last_dt = dt
-        last_section = section
 
 
 def parse_diary_expenses(filepath: Path) -> list[dict]:

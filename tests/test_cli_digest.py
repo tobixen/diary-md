@@ -339,3 +339,25 @@ Nobody reads this.
         result = CliRunner().invoke(digest, ["--diary", str(diary), "export-web-json", "--allow-unknown"])
         assert result.exit_code == 2
         assert "--public" in result.output
+
+
+class TestSeveralDiaries:
+    """Several --diary files are merged, not overwritten by each other."""
+
+    def test_trip_spanning_two_files_keeps_both(self, tmp_path):
+        a = tmp_path / "a.md"
+        b = tmp_path / "b.md"
+        a.write_text("# Trip\n\n## Monday 2026-01-19\n\na\n")
+        b.write_text("# Trip\n\n## Tuesday 2026-01-20\n\nb\n")
+        result = CliRunner().invoke(digest, ["--diary", str(a), "--diary", str(b), "export-json"])
+        assert result.exit_code == 0, result.output
+        assert [e["date"] for e in json.loads(result.output)] == ["2026-01-19", "2026-01-20"]
+
+    def test_same_date_in_two_files_fails(self, tmp_path):
+        a = tmp_path / "a.md"
+        b = tmp_path / "b.md"
+        a.write_text("# Trip\n\n## Monday 2026-01-19\n\na\n")
+        b.write_text("# Trip\n\n## Monday 2026-01-19\n\nb\n")
+        result = CliRunner().invoke(digest, ["--diary", str(a), "--diary", str(b), "export-json"])
+        assert result.exit_code != 0
+        assert "Duplicate date" in result.output
