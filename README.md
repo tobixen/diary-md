@@ -37,6 +37,40 @@ Every file has one or more top-level headlines.  Think of it as a chapter title 
   * Time tracking
   * Meters and measurements
 
+### Embarkments and disembarkments
+
+Who comes aboard and who leaves is written in the day's `### Embarkments and
+disembarkments` section (Norwegian: `### Av- og påmønstringer`) as list items
+starting with a keyword, one person per line; the date is the day's:
+
+```
+* Embarked: Kari
+* Disembarked: Kari Nordmann - took the bus to town
+* Disembarked: Per - had some problems and took a bus to town.
+* Embarked and disembarked: Ola - day trip
+* Disembarked: Captain - flew to Oslo
+```
+
+The name is everything between the colon and the first ` - ` (or ` – `), or
+the end of the line; whatever follows the separator is free text.  Every word
+of the name is capitalised (in any alphabet: `Ольга` works), lower-case
+particles excepted (`Ana de la Cruz`).  Two people who come or leave together
+get a line each.  A line that cannot be read as one name is reported and not
+used: several names (`Kari, Per`, `Kari and Per`), free text without the
+separator (`* Disembarked: Kari went home`), or no name at all (`* Embarked:
+the dog`).  The keyword is spelled exactly as here, capital first letter and
+colon included; a line that looks like a misspelled one (`* embarked: Kari`,
+`* **Embarked:** Kari`, `* Embarked - Kari`) is reported, not read.
+Norwegian keywords: `Påmønstret:`, `Avmønstret:`, `På- og avmønstret:`.
+
+Every movement gets a line, day guests too: someone aboard for one day only
+gets `Embarked and disembarked`.  The skipper's own comings and goings are
+written as `Captain` (or `Skipper`, `Kaptein`, `Kapteinen`, `Skipperen`).
+Other text in the section is fine, but it is not read as a crew movement — so
+`* Kari joined` alone does not put Kari on the crew list.  Write the name the
+way the address book has it (given name, full name or nickname), always the
+same way.
+
 ## Other thoughts on how to arrange the diary
 
 ### Multi-file approach
@@ -187,6 +221,54 @@ published repository:
   `allowable_subsections` of `~/.config/diary-md/config.json` (`--config`)
   does not list, nor the policy's public or private sections: a typo, or a
   list to update.  Without such a list it says so, and skips this check.
+
+#### Crew list
+
+Harbour police (Greece: carry it, show it at every stop) and border police ask
+for a crew list.  `crew-list` combines the address book with the diary: the
+personal data comes from vCards, the dates from the "Embarkments and
+disembarkments" sections.  Nothing more personal than a first name has to be
+written into the diary.
+
+```bash
+# Crew aboard today, the skipper first
+diary-digest --diary diary-2026.md crew-list --vcards ~/.contacts/crew --skipper Ola
+# For a given day, or a period, as CSV for a spreadsheet
+diary-digest --diary diary-2026.md crew-list --vcards crew.vcf --date 2026-07-10 --format csv
+diary-digest --diary diary-2026.md --from 2026-07-01 --to 2026-07-31 crew-list --vcards crew.vcf
+```
+
+`--vcards` takes `.vcf` files or directories of them (a CardDAV address book
+synced with vdirsyncer, say).  Fields read from each vCard:
+
+| vCard property    | Crew list column             |
+|-------------------|------------------------------|
+| `N`               | Surname, Given names         |
+| `BDAY`            | Date of birth                |
+| `X-NATIONALITY`   | Nationality (as written; an ISO 3166 code like `NO` works well) |
+| `X-PASSPORT`      | Passport no.                 |
+| `FN`, `NICKNAME`  | only for finding the person in the diary |
+
+Who was aboard when comes only from the structured lines of the diary's
+embarkment sections (see "Embarkments and disembarkments" under "Diary
+format"); free text is not a crew movement.  A name there is looked up among
+the vCards' given names, full names and nicknames.  `Captain`, `Skipper`,
+`Kaptein`, `Kapteinen` and `Skipperen` stand for the skipper and are not crew
+rows.  A person is listed for a day if aboard at any time that day, so someone
+leaving that day is included; someone disembarking with no recorded
+embarkment was aboard from before the diary starts, with a warning when that
+is more than a week after the diary's first day (most likely a forgotten
+`Embarked` line).  By the same rule the
+skipper is off the boat only on the days between leaving and coming back, and
+such a period overlapping the list's period is reported.  `--from` alone lists
+the period up to today, `--to` alone the period from the diary's first day.
+Reported on stderr: an embarkment of someone already aboard (a day visit
+included), a disembarkment of someone not aboard, the same for the skipper, a
+movement line that cannot be read as one name, a line that looks like a
+misspelled movement line, a listed name no vCard has or several have (write
+the full name), and a listed person whose vCard lacks nationality, birthday or
+passport number.  Such a person is still listed, with given and middle names
+in the "Given names" column.
 
 ### diary-update
 

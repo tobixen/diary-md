@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `diary-digest crew-list --vcards PATH` prints a crew list for harbour and
+  border police: names, nationality (`X-NATIONALITY`), date of birth and
+  passport number (`X-PASSPORT`) from vCards, embark and disembark dates from
+  movement lines in the diary's embarkment sections, one person per line
+  (`* Embarked: Kari`, `* Disembarked: Kari - took the bus`, `* Embarked and
+  disembarked: Ola`, see the README).  `--date` or `--from`/`--to` for the day or period,
+  `--skipper` to list the skipper first, `--format csv`.  Days the skipper
+  (`Captain`) was off the boat, and movement lines that cannot be read or
+  look misspelled, are reported.  New dependency: `vobject`
+- `check-public` reports an unregistered name in an embarkment line even
+  though it stands where a sentence starts
 - `write_section()` in `diary_md.cli.update` writes a block of lines into a
   section in one go.  By default a section that already has content is left
   alone, quietly if the content is the same and with a warning if it differs,

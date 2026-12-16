@@ -215,3 +215,91 @@ class ExpenseLine:
     def is_reconciled(self) -> bool:
         """Check if this expense has been reconciled."""
         return self.reconciliation_marker is not None
+
+
+# Names in crew movements that stand for the skipper, not a crew member
+SKIPPER_NAMES = frozenset({"captain", "skipper", "kaptein", "kapteinen", "skipperen"})
+
+
+@dataclass
+class CrewMovement:
+    """A structured line in the "Embarkments and disembarkments" section.
+
+    Examples::
+
+        * Embarked: Kari
+        * Disembarked: Kari Nordmann - took the bus to town
+        * Embarked and disembarked: Ola - day trip
+
+    The day is the diary entry's.  One person per line: the name is everything
+    between the colon and the first " - " (or " – "), or the end of the line;
+    what follows the separator is a comment.  A name is its words
+    capitalised, lower-case particles (``Ana de la Cruz``) excepted.  A line
+    that cannot be read as one name — several people, prose without the
+    separator, no name — gets :attr:`problem` set and no :attr:`name`.  Norwegian
+    keywords: ``Påmønstret``, ``Avmønstret``, ``På- og avmønstret``.  Any
+    other line in the section is free text, not a crew movement; one that
+    looks like a mistyped movement line is caught by :meth:`near_miss`.
+    """
+
+    action: str  # "embark", "disembark" or "visit" (both on the same day)
+    name: str | None
+    comment: str | None = None
+    problem: str | None = None
+
+    KEYWORDS = {
+        "Embarked": "embark",
+        "Disembarked": "disembark",
+        "Embarked and disembarked": "visit",
+        "Påmønstret": "embark",
+        "Avmønstret": "disembark",
+        "På- og avmønstret": "visit",
+    }
+    MAX_NAME_WORDS = 5
+    PARTICLES = frozenset("af al av bin da das de del della den der di dos du el ibn la le ten ter van von zu".split())
+    _PATTERN = re.compile(
+        r"^[*+-]\s+(" + "|".join(re.escape(k) for k in sorted(KEYWORDS, key=len, reverse=True)) + r"):\s*(\S.*)$"
+    )
+    # The keywords anywhere case, after any punctuation (``**Embarked:**``), with or without a list marker
+    _NEAR_MISS = re.compile(
+        r"^(?:[*+-]\s+)?[\W_]*(?:" + "|".join(re.escape(k) for k in sorted(KEYWORDS, key=len, reverse=True)) + r")\b",
+        re.IGNORECASE,
+    )
+    _WORD = re.compile(r"[^\W\d_][\w'’.-]*$")
+    _SEPARATOR = re.compile(r"(?:^|\s+)[-–]\s+")
+    _SEVERAL = re.compile(r",|\s(?:and|og|&)\s", re.IGNORECASE)
+
+    @classmethod
+    def near_miss(cls, line: str) -> bool:
+        """Whether ``line`` looks like a crew movement line but is not one (``* embarked: Kari``)."""
+        line = line.strip()
+        return cls._PATTERN.match(line) is None and cls._NEAR_MISS.match(line) is not None
+
+    @classmethod
+    def _name_problem(cls, name: str) -> str | None:
+        """Why ``name`` (single-spaced) is not one person's name; None if it is."""
+        if not name:
+            return "no name"
+        if cls._SEVERAL.search(name):
+            return f"one person per line: {name!r}"
+        words = name.split()
+        capitalised = [bool(cls._WORD.match(w)) and w[0].isupper() for w in words]
+        if not capitalised[0]:
+            return f"no name in {name!r}"
+        particles = all(c or w in cls.PARTICLES for w, c in zip(words, capitalised, strict=True))
+        if not particles or not capitalised[-1] or len(words) > cls.MAX_NAME_WORDS:
+            return f"{name!r} is not a name: put ' - ' between the name and the comment"
+        return None
+
+    @classmethod
+    def parse(cls, line: str) -> "CrewMovement | None":
+        """Parse a crew movement line; None if the line is not one."""
+        match = cls._PATTERN.match(line.strip())
+        if not match:
+            return None
+        keyword, text = match.groups()
+        parts = cls._SEPARATOR.split(text, maxsplit=1)
+        name = " ".join(parts[0].split())
+        comment = parts[1].strip() or None if len(parts) > 1 else None
+        problem = cls._name_problem(name)
+        return cls(action=cls.KEYWORDS[keyword], name=None if problem else name, comment=comment, problem=problem)

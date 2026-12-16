@@ -1,5 +1,7 @@
 """diary-digest: Analyze and extract information from diary files."""
 
+import csv
+import datetime
 import fnmatch
 import io
 import json
@@ -10,6 +12,7 @@ from pathlib import Path
 
 import click
 
+from diary_md import crew
 from diary_md.exceptions import DiaryParseError
 from diary_md.exchange import get_exchange_rate
 from diary_md.models import SECTION_TO_CANONICAL, find_section
@@ -529,6 +532,89 @@ def expenses(ctx):
     click.echo(f"Total expenses: {base_currency} {total_expenses:5.2f}")
     click.echo(f"Shared expenses per head: {base_currency} {shared_expenses_per_head:5.2f}")
     click.echo(f"My expenses: {base_currency} {my_expenses:5.2f}")
+
+
+@digest.command()
+@click.pass_context
+@click.option(
+    "--vcards",
+    required=True,
+    multiple=True,
+    type=click.Path(exists=True, path_type=Path),
+    help="A .vcf file, or a directory of them (a vdirsyncer address book, say); repeat for several",
+)
+@click.option(
+    "--date",
+    "on_date",
+    type=click.DateTime(formats=[DATE_FORMAT]),
+    help="List the crew aboard on this day (default: today; --from/--to give a period instead, "
+    "--from alone up to today, --to alone from the diary's first day)",
+)
+@click.option("--skipper", help="Name of the skipper's vCard; listed first, aboard throughout")
+@click.option("--format", "fmt", type=click.Choice(["text", "csv"]), default="text", show_default=True)
+def crew_list(ctx, vcards, on_date, skipper, fmt):
+    """Crew list for harbour and border police.
+
+    Personal data (nationality as X-NATIONALITY, BDAY, passport number as
+    X-PASSPORT) comes from the vCards; who was aboard when comes from the
+    structured lines of the diary's "Embarkments and disembarkments" sections
+    one person per line ("* Embarked: Kari", "* Disembarked: Kari - took
+    the bus", "* Embarked and disembarked: Ola"), whose names are looked up among the vCards' given
+    names, full names and nicknames.  Free text is not a crew movement.
+    Movements that do not add up, missing vCard data and days the skipper
+    ("Captain") was off the boat are reported on stderr.
+    """
+    start, end = ctx.obj["start"], ctx.obj["end"]
+    if on_date and (start or end):
+        raise click.UsageError("Give either --date or --from/--to, not both")
+    # The whole diary: someone aboard in the period may have joined long before
+    entries = parse_diary_to_list(ctx.obj["md_dict"])
+    if start or end:
+        # As for the other commands, an open end runs to today, an open start from the diary's first day
+        end = end.date() if end else datetime.date.today()
+        start = start.date() if start else min((datetime.date.fromisoformat(e["date"]) for e in entries), default=end)
+    else:
+        start = end = on_date.date() if on_date else datetime.date.today()
+
+    members = crew.load_vcards(list(vcards))
+    skipper_member = None
+    if skipper:
+        try:
+            skipper_member = crew.find_member(members, skipper)
+        except LookupError as e:
+            raise click.ClickException(f"--skipper: {e}") from e
+
+    stints, warnings = crew.find_stints(entries, members)
+    aboard = crew.crew_on(stints, start, end)
+    rows = crew.crew_rows(aboard, skipper_member)
+    listed = ([skipper_member] if skipper_member else []) + [s.member for s in aboard]
+    warnings += crew.missing_data(list({m.uid: m for m in listed}.values()))
+    absences, skipper_warnings = crew.skipper_absences(entries)
+    warnings += skipper_warnings
+    for away, back in absences:
+        if (away is None or away <= end) and (back is None or back >= start):
+            period = (
+                str(away) if away and away == back else f"{away or 'before the diary'} - {back or 'no return recorded'}"
+            )
+            warnings.append(f"the skipper was not aboard {period}")
+    for warning in warnings:
+        click.echo(f"warning: {warning}", err=True)
+
+    if fmt == "csv":
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=crew.COLUMNS, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        click.echo(out.getvalue(), nl=False)
+        return
+    period = str(start) if start == end else f"{start} - {end}"
+    click.echo(f"Crew list {period}")
+    click.echo()
+    widths = {c: max([len(c)] + [len(r[c]) for r in rows]) for c in crew.COLUMNS}
+    click.echo("  ".join(c.ljust(widths[c]) for c in crew.COLUMNS).rstrip())
+    click.echo("  ".join("-" * widths[c] for c in crew.COLUMNS))
+    for r in rows:
+        click.echo("  ".join(r[c].ljust(widths[c]) for c in crew.COLUMNS).rstrip())
 
 
 def main():

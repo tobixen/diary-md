@@ -2,7 +2,9 @@
 
 from datetime import datetime
 
-from diary_md.models import DateHeader, ExpenseLine, find_section, find_section_name
+import pytest
+
+from diary_md.models import CrewMovement, DateHeader, ExpenseLine, find_section, find_section_name
 
 
 class TestDateHeader:
@@ -197,3 +199,97 @@ class TestSectionAliases:
         """Find Time tracking by case variant."""
         entry = {"Time Tracking": {"__content__": "hours"}}
         assert find_section(entry, "Time tracking") == {"__content__": "hours"}
+
+
+class TestCrewMovement:
+    """Structured lines of the "Embarkments and disembarkments" section."""
+
+    @pytest.mark.parametrize(
+        ("line", "action", "name", "comment"),
+        [
+            ("* Embarked: Kari", "embark", "Kari", None),
+            ("* Disembarked: Kari - took the bus", "disembark", "Kari", "took the bus"),
+            ("- Embarked and disembarked: Kari", "visit", "Kari", None),
+            ("* Påmønstret: Kari", "embark", "Kari", None),
+            ("* Avmønstret: Kari", "disembark", "Kari", None),
+            ("* På- og avmønstret: Kari", "visit", "Kari", None),
+            (
+                "* Embarked: Kari Nordmann - from the marina to town",
+                "embark",
+                "Kari Nordmann",
+                "from the marina to town",
+            ),
+            (
+                "* Disembarked: Kari - had some problems and took a bus to town.",
+                "disembark",
+                "Kari",
+                "had some problems and took a bus to town.",
+            ),
+            (
+                "* Disembarked: Nora - I let her go ashore at the fishing harbour in the next village",
+                "disembark",
+                "Nora",
+                "I let her go ashore at the fishing harbour in the next village",
+            ),
+            ("* Disembarked: Captain - left for Oslo", "disembark", "Captain", "left for Oslo"),
+            # The comment starts at the first " - "; an en dash does too
+            ("* Embarked: Kari – came early - by bus", "embark", "Kari", "came early - by bus"),
+            # A hyphen inside a name is not a separator
+            ("* Embarked: Anne-Lise", "embark", "Anne-Lise", None),
+            # Lower-case particles in a name
+            ("* Embarked: Ana de la Cruz - from Spain", "embark", "Ana de la Cruz", "from Spain"),
+            ("* Embarked: Ольга Иванова", "embark", "Ольга Иванова", None),
+            # Any run of white space between the words of a name
+            ("* Embarked: Kari  Nordmann", "embark", "Kari Nordmann", None),
+        ],
+    )
+    def test_parse(self, line, action, name, comment):
+        m = CrewMovement.parse(line)
+        assert (m.action, m.name, m.comment, m.problem) == (action, name, comment, None)
+
+    @pytest.mark.parametrize(
+        ("line", "problem"),
+        [
+            # One person per line
+            ("* Disembarked: Kari, Per", "one person per line"),
+            ("* Embarked: Kari and Per - came together", "one person per line"),
+            ("* Påmønstret: Kari og Per", "one person per line"),
+            ("* Embarked: Kari & Per", "one person per line"),
+            # Prose without the " - " separator
+            ("* Disembarked: Kari had some problems", "' - '"),
+            ("* Disembarked: Ольга ушла домой", "' - '"),
+            ("* Embarked: Captain is back", "' - '"),
+            # No name at all
+            ("* Embarked: the new guy", "no name"),
+            ("* Embarked: - came by bus", "no name"),
+        ],
+    )
+    def test_flagged(self, line, problem):
+        m = CrewMovement.parse(line)
+        assert m.name is None
+        assert problem in m.problem
+
+    @pytest.mark.parametrize(
+        "line", ["* Kari joined", "Embarked: Kari", "* Embarked:", "* Embarked Kari", "* Expenses: Kari"]
+    )
+    def test_not_a_movement(self, line):
+        assert CrewMovement.parse(line) is None
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "* embarked: Kari",
+            "* Embarked and Disembarked: Ola",
+            "* **Embarked:** Kari",
+            "* Embarked - Kari",
+            "Embarked: Kari",
+            "* avmønstret: Kari",
+        ],
+    )
+    def test_near_miss(self, line):
+        assert CrewMovement.parse(line) is None
+        assert CrewMovement.near_miss(line)
+
+    @pytest.mark.parametrize("line", ["* Embarked: Kari", "* Kari embarked", "Free text", "* Expenses: Kari"])
+    def test_not_a_near_miss(self, line):
+        assert not CrewMovement.near_miss(line)

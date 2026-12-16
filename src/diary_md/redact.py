@@ -46,7 +46,7 @@ from datetime import datetime
 from pathlib import Path
 
 from diary_md.exceptions import DiaryParseError
-from diary_md.models import DATE_FORMAT, SECTION_TO_CANONICAL, VALID_WEEKDAYS
+from diary_md.models import DATE_FORMAT, SECTION_TO_CANONICAL, SKIPPER_NAMES, VALID_WEEKDAYS, CrewMovement
 
 POLICIES = ("public", "pseudonym", "initial", "anonymous", "child")
 
@@ -387,6 +387,30 @@ def _capitalised_runs(text: str):
         yield start, run
 
 
+_FIRST_WORD = re.compile(r"[^\W\d_][\w'’-]*")
+
+
+def _crew_name_starts(text: str) -> set[int]:
+    """Offsets in ``text`` where the name of a crew movement line starts (the skipper's excepted)."""
+    starts = set()
+    for line in re.finditer(r"^.*$", text, re.MULTILINE):
+        movement = CrewMovement.parse(line.group())
+        if (movement and movement.problem) or (not movement and CrewMovement.near_miss(line.group())):
+            # Not readable as a movement, but the first word after the keyword is meant as a name
+            colon = line.group().find(":")
+            word = _FIRST_WORD.search(line.group(), colon + 1 if colon >= 0 else 0)
+            if colon >= 0 and word and word.group().lower() not in SKIPPER_NAMES:
+                starts.add(line.start() + word.start())
+            continue
+        if not movement or movement.name.lower() in SKIPPER_NAMES:
+            continue
+        # The name is single-spaced; the line may have more space between its words
+        name_re = re.compile(r"\s+".join(map(re.escape, movement.name.split())))
+        found = name_re.search(line.group(), line.group().index(":") + 1)
+        starts.add(line.start() + found.start())
+    return starts
+
+
 def unknown_tokens(
     tree: dict,
     known: set[str],
@@ -427,8 +451,10 @@ def unknown_tokens(
         if phrase_re:
             # a placeholder that neither starts a sentence nor joins a name
             text = phrase_re.sub("_", text)
+        crew_names = _crew_name_starts(text)
         for start, run in _capitalised_runs(text):
-            at_sentence_start = bool(_SENTENCE_START.search(text, 0, start))
+            # A name in a crew movement line stands where a sentence starts, but is a name
+            at_sentence_start = start not in crew_names and bool(_SENTENCE_START.search(text, 0, start))
             if at_sentence_start and len(run) > 1 and run[0].lower() in lower_case:
                 run, at_sentence_start = run[1:], False
             while run and is_in(run[0], known):

@@ -26,6 +26,7 @@ classifiers = [
 dependencies = [
     "click>=8.0",
     "markdown-it-py>=3.0.0",
+    "vobject>=0.9.6",
 ]
 
 [project.optional-dependencies]

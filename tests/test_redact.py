@@ -281,6 +281,40 @@ class TestRedactDiary:
         _, report = redact_diary(parse(text), policy)
         assert not report.unknown_tokens
 
+    def test_crew_movement_names_are_not_excused(self, policy):
+        policy.public_sections.append("Embarkments and disembarkments")
+        text = (
+            "## Monday 2026-06-01\n\n### Embarkments and disembarkments\n\n"
+            "* Embarked: Zyxwort - came by bus\n* Disembarked: Ingrid - went home\n* Disembarked: Qwerty - went home\n"
+            "* Disembarked: Captain - flew home\n"
+        )
+        _, report = redact_diary(parse(text), policy)
+        # Zyxwort sits where a sentence starts, but is a name all the same;
+        # Ingrid is registered; Captain is the skipper
+        assert set(report.unknown_tokens) == {"Zyxwort", "Qwerty"}
+
+    def test_crew_movement_name_with_extra_space(self, policy):
+        policy.public_sections.append("Embarkments and disembarkments")
+        text = "## Monday 2026-06-01\n\n### Embarkments and disembarkments\n\n* Embarked: Zyxwort  Qwerty\n"
+        _, report = redact_diary(parse(text), policy)
+        assert set(report.unknown_tokens) == {"Zyxwort", "Qwerty"}
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "* Disembarked: Zyxwort went home",
+            "* Embarked: Zyxwort, Qwerty",
+            "* embarked: Zyxwort",
+            "* **Embarked:** Zyxwort",
+            "* Embarked - Zyxwort",
+        ],
+    )
+    def test_name_on_a_malformed_movement_line_is_not_excused(self, policy, line):
+        policy.public_sections.append("Embarkments and disembarkments")
+        text = f"## Monday 2026-06-01\n\n### Embarkments and disembarkments\n\n{line}\n"
+        _, report = redact_diary(parse(text), policy)
+        assert "Zyxwort" in report.unknown_tokens
+
     def test_known_phrase_at_sentence_start_does_not_excuse_next_word(self, policy):
         policy.allow_words = ["Golden Sands"]
         text = "## Monday 2026-06-01\n\nGolden Sands Qwerty was crowded.\n"
